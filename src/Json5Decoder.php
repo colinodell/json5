@@ -22,7 +22,6 @@ final class Json5Decoder
     private int $lineNumber = 1;
     private int $depth = 1;
     private int $currentLineStartsAt = 0;
-    private bool $isValidUtf8;
 
     /**
      * Private constructor.
@@ -36,9 +35,29 @@ final class Json5Decoder
         $this->length = \strlen($json);
         $this->currentByte = $this->getByte(0);
 
-        // Besides recording validity for match(), this lets PHP flag the string as valid UTF-8 so later /u matches skip
-        // re-validating it. PHP only sets that flag after a /u match at offset 0, never at a non-zero offset.
-        $this->isValidUtf8 = \preg_match('//u', $this->json) === 1;
+        // Besides rejecting malformed input, this lets PHP flag the string as valid UTF-8 so the /u matches in match()
+        // skip re-validating the whole input on every call. PHP only sets that flag after a /u match at offset 0.
+        if (\preg_match('//u', $this->json) !== 1) {
+            $this->throwSyntaxErrorAt(self::findInvalidUtf8($this->json), 'Malformed UTF-8 characters, possibly incorrectly encoded');
+        }
+    }
+
+    /**
+     * Find the byte offset of the first invalid UTF-8 sequence in a string known to contain one.
+     */
+    private static function findInvalidUtf8(string $json): int
+    {
+        // Scan in chunks: one match over a multi-megabyte subject would exceed pcre.backtrack_limit
+        $chunkSize = 65536;
+        $offset = 0;
+        do {
+            $chunk = \substr($json, $offset, $chunkSize);
+            \preg_match('/\A(?:[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})*+/', $chunk, $matches);
+            $offset += \strlen($matches[0]);
+            // A match ending in the last 3 bytes of a full chunk may just have hit a character split by the chunk boundary
+        } while (\strlen($chunk) === $chunkSize && \strlen($matches[0]) > $chunkSize - 4);
+
+        return $offset;
     }
 
     /**
@@ -144,21 +163,12 @@ final class Json5Decoder
     /**
      * Attempt to match a regular expression at the current position.
      *
-     * The regex must be anchored with \G and must not be able to match "\n", so a match never spans multiple lines.
+     * The regex must be anchored with \G and must not be able to match "\r" or "\n": unlike next(), this doesn't track line
+     * numbers.
      */
     private function match(string $regex): ?string
     {
-        if ($this->isValidUtf8) {
-            $result = \preg_match($regex, $this->json, $matches, 0, $this->at);
-        } else {
-            // A /u regex fails outright on a subject containing invalid UTF-8, so only hand it the rest of the current
-            // line; invalid bytes elsewhere in the document (e.g. inside a string value) then don't break the match.
-            $end = \strpos($this->json, "\n", $this->at);
-            $line = \substr($this->json, $this->at, $end === false ? null : $end - $this->at);
-            $result = \preg_match($regex, $line, $matches);
-        }
-
-        if (!$result) {
+        if (\preg_match($regex, $this->json, $matches, 0, $this->at) !== 1) {
             return null;
         }
 
@@ -399,7 +409,7 @@ final class Json5Decoder
         while ($this->currentByte !== null) {
             if ($this->currentByte === '/') {
                 $this->comment();
-            } elseif (\preg_match('/^[ \t\r\n\v\f\xA0]/', $this->currentByte) === 1) {
+            } elseif (\preg_match('/^[ \t\r\n\v\f]/', $this->currentByte) === 1) {
                 $this->next();
             } elseif (\ord($this->currentByte) === 0xC2 && \ord($this->peek()) === 0xA0) {
                 // Non-breaking space in UTF-8
@@ -561,6 +571,22 @@ final class Json5Decoder
             '-', '+', '.' => $this->number(),
             default => \is_numeric($this->currentByte) ? $this->number() : $this->word(),
         };
+    }
+
+    /**
+     * @throws SyntaxError
+     *
+     * @phpstan-return never
+     */
+    private function throwSyntaxErrorAt(int $at, string $message): void
+    {
+        $before = \substr($this->json, 0, $at);
+        // Line breaks are counted the same way as in next()
+        $lineNumber = 1 + (int) \preg_match_all('/\r\n?|\n/', $before);
+        $lineStartsAt = \max(\strrpos("\n" . $before, "\n"), \strrpos("\r" . $before, "\r"));
+        $column = \mb_strlen(\substr($before, $lineStartsAt)) + 1;
+
+        throw new SyntaxError($message, $lineNumber, $column);
     }
 
     /**

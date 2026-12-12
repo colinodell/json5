@@ -42,17 +42,7 @@ class MatchTest extends TestCase
             'unicode escape run'                 => ['"\u0041\u0042x"', 'ABx'],
             'unicode escape run at end of string' => ['"x\u0041\u0042"', 'xAB'],
             'unicode escape surrogate pair'      => ['"\uD83D\uDE00"', "\u{1F600}"],
-            'invalid UTF-8 on a later line'      => ["{a:\n \"\xff\"}", ['a' => "\xff"]],
-            'invalid UTF-8 before identifier'    => ["{\"x\": \"\xff\",\nb: 1}", ['x' => "\xff", 'b' => 1]],
         ];
-    }
-
-    public function testInvalidUtf8OnSameLineAsIdentifier()
-    {
-        $this->expectException(SyntaxError::class);
-        $this->expectExceptionMessage('Bad identifier as unquoted key');
-
-        json5_decode("{a: \"\xff\"}");
     }
 
     public function testBadHexNumber()

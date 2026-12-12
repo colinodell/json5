@@ -184,9 +184,35 @@ class ParseTest extends TestCase
         Json5Decoder::decode('+Indigo');
     }
 
-    public function testNonBreakingSpaceInISO8859()
+    /**
+     * @dataProvider dataForTestMalformedUtf8IsRejected
+     */
+    public function testMalformedUtf8IsRejected(string $json, int $line, int $column)
     {
-        $this->assertSame(3, Json5Decoder::decode(chr(0xA0) . ' 3 '));
+        try {
+            Json5Decoder::decode($json);
+            $this->fail('Should have thrown a syntax error');
+        } catch (SyntaxError $e) {
+            $this->assertStringStartsWith('Malformed UTF-8 characters', $e->getMessage());
+            $this->assertSame($line, $e->getLineNumber());
+            $this->assertSame($column, $e->getColumn());
+        }
+    }
+
+    public function dataForTestMalformedUtf8IsRejected()
+    {
+        return [
+            'ISO-8859-1 non-breaking space' => [chr(0xA0) . ' 3 ', 1, 1],
+            'invalid byte in a string'      => ["{a: \"\xff\"}", 1, 6],
+            'after multi-byte characters'   => ["\"éé\xff\"", 1, 4],
+            'on a later line'               => ["{a:\r\n \"\xff\"}", 2, 3],
+            'after a lone CR'               => ["[1,\r\xff]", 2, 1],
+            'truncated sequence'            => ["\"\xC3\"", 1, 2],
+            'overlong encoding'             => ["\"\xC0\xAF\"", 1, 2],
+            'UTF-16 surrogate'              => ["\"\xED\xA0\x80\"", 1, 2],
+            'beyond U+10FFFF'               => ["\"\xF4\x90\x80\x80\"", 1, 2],
+            'past a 64 KiB boundary'        => [str_repeat(' ', 65535) . "\xE2\x82\xAC\xff", 1, 65537],
+        ];
     }
 
     public function testNonBreakingSpaceInUTF8()
