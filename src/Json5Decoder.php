@@ -22,6 +22,7 @@ final class Json5Decoder
     private int $lineNumber = 1;
     private int $depth = 1;
     private int $currentLineStartsAt = 0;
+    private bool $isValidUtf8;
 
     /**
      * Private constructor.
@@ -34,6 +35,10 @@ final class Json5Decoder
     ) {
         $this->length = \strlen($json);
         $this->currentByte = $this->getByte(0);
+
+        // Besides recording validity for match(), this lets PHP flag the string as valid UTF-8 so later /u matches skip
+        // re-validating it. PHP only sets that flag after a /u match at offset 0, never at a non-zero offset.
+        $this->isValidUtf8 = \preg_match('//u', $this->json) === 1;
     }
 
     /**
@@ -137,26 +142,30 @@ final class Json5Decoder
     }
 
     /**
-     * Attempt to match a regular expression at the current position on the current line.
+     * Attempt to match a regular expression at the current position.
      *
-     * This function will not match across multiple lines.
+     * The regex must be anchored with \G and must not be able to match "\n", so a match never spans multiple lines.
      */
     private function match(string $regex): ?string
     {
-        $subject = \substr($this->json, $this->at);
-        // Only match on the current line
-        if ($pos = \strpos($subject, "\n")) {
-            $subject = \substr($subject, 0, $pos);
+        if ($this->isValidUtf8) {
+            $result = \preg_match($regex, $this->json, $matches, 0, $this->at);
+        } else {
+            // A /u regex fails outright on a subject containing invalid UTF-8, so only hand it the rest of the current
+            // line; invalid bytes elsewhere in the document (e.g. inside a string value) then don't break the match.
+            $end = \strpos($this->json, "\n", $this->at);
+            $line = \substr($this->json, $this->at, $end === false ? null : $end - $this->at);
+            $result = \preg_match($regex, $line, $matches);
         }
 
-        if (!\preg_match($regex, $subject, $matches, PREG_OFFSET_CAPTURE)) {
+        if (!$result) {
             return null;
         }
 
-        $this->at += $matches[0][1] + \strlen($matches[0][0]);
+        $this->at += \strlen($matches[0]);
         $this->currentByte = $this->getByte($this->at);
 
-        return $matches[0][0];
+        return $matches[0];
     }
 
     /**
@@ -173,7 +182,7 @@ final class Json5Decoder
     {
         // @codingStandardsIgnoreStart
         // Be careful when editing this regex, there are a couple Unicode characters in between here -------------vv
-        $match = $this->match('/^(?:[\$_\p{L}\p{Nl}]|\\\\u[0-9A-Fa-f]{4})(?:[\$_\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}‌‍]|\\\\u[0-9A-Fa-f]{4})*/u');
+        $match = $this->match('/\G(?:[\$_\p{L}\p{Nl}]|\\\\u[0-9A-Fa-f]{4})(?:[\$_\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}‌‍]|\\\\u[0-9A-Fa-f]{4})*/u');
         // @codingStandardsIgnoreEnd
 
         if ($match === null) {
@@ -230,17 +239,17 @@ final class Json5Decoder
         switch ($base) {
             case 10:
                 // @codingStandardsIgnoreStart
-                if ((\is_numeric($this->currentByte) || $this->currentByte === '.') && ($match = $this->match('/^\d*\.?\d*/')) !== null) {
+                if ((\is_numeric($this->currentByte) || $this->currentByte === '.') && ($match = $this->match('/\G\d*\.?\d*/')) !== null) {
                     $string .= $match;
                 }
-                if (($this->currentByte === 'E' || $this->currentByte === 'e') && ($match = $this->match('/^[Ee][-+]?\d*/')) !== null) {
+                if (($this->currentByte === 'E' || $this->currentByte === 'e') && ($match = $this->match('/\G[Ee][-+]?\d*/')) !== null) {
                     $string .= $match;
                 }
                 // @codingStandardsIgnoreEnd
                 $number = $string;
                 break;
             case 16:
-                if (($match = $this->match('/^[A-Fa-f0-9]+/')) !== null) {
+                if (($match = $this->match('/\G[A-Fa-f0-9]+/')) !== null) {
                     $string .= $match;
                     $number = \hexdec($string);
                     break;
@@ -281,7 +290,7 @@ final class Json5Decoder
             }
 
             if ($this->currentByte === '\\') {
-                if ($this->peek() === 'u' && $unicodeEscaped = $this->match('/^(?:\\\\u[A-Fa-f0-9]{4})+/')) {
+                if ($this->peek() === 'u' && $unicodeEscaped = $this->match('/\G(?:\\\\u[A-Fa-f0-9]{4})+/')) {
                     try {
                         $unicodeUnescaped = \json_decode('"' . $unicodeEscaped . '"', false, 1, JSON_THROW_ON_ERROR);
                         if ($unicodeUnescaped === null && ($err = json_last_error_msg())) {
