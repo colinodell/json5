@@ -319,11 +319,14 @@ final class Json5Decoder
 
                     $string .= "\0";
                 } elseif ($this->currentByte === 'x') {
-                    if (($hexEscaped = $this->match('/^x[A-Fa-f0-9]{2}/')) === null) {
+                    $hex = \substr($this->json, $this->at + 1, 2);
+                    if (\strlen($hex) !== 2 || !\ctype_xdigit($hex)) {
                         break;
                     }
 
-                    $string .= \mb_chr((int) \hexdec(\substr($hexEscaped, 1)), 'UTF-8');
+                    $string .= \mb_chr((int) \hexdec($hex), 'UTF-8');
+                    $this->at += 3;
+                    $this->currentByte = $this->getByte($this->at);
                     continue;
                 } elseif (\ctype_digit($this->currentByte) || $this->currentByte === 'u') {
                     break;
