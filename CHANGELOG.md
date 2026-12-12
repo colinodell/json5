@@ -6,6 +6,26 @@ Updates should follow the [Keep a CHANGELOG](http://keepachangelog.com/) princip
 
 ## [Unreleased][unreleased]
 
+## [3.1.0] - 2026-12-12
+
+This release fixes a denial-of-service vulnerability (GHSA-3xg7-cw94-2qmp): parsing time grew quadratically with the size of JSON5 input. It also starts rejecting input that is not valid UTF-8 (see **Changed** below).
+
+### Added
+ - Added support for the remaining JSON5 string escape sequences: `\0`, `\v`, `\xHH`, characters that escape to themselves (e.g. `\a` is `a`), and line continuations with U+2028/U+2029 (#37, #38, #39)
+ - Added a security policy for privately reporting vulnerabilities through GitHub (3d8d6ba, #41)
+ - Added PHP 8.4 and 8.5 to the tested versions (#30, #35)
+
+### Changed
+ - Input that is not valid UTF-8 is now rejected with a `SyntaxError` ("Malformed UTF-8 characters, possibly incorrectly encoded"), matching `json_decode()`. Earlier versions parsed it byte-for-byte, including treating a lone `0xA0` byte as a non-breaking space (#40)
+ - Excluded `phpcs.xml.dist` and `phpstan.neon.dist` from release archives (#28)
+ - Upgraded to PHPStan 2.0 at level 5 (#30)
+ - Allowed Symfony 8 components as development dependencies (#36)
+
+### Fixed
+ - Fixed parsing time growing quadratically with input size, which allowed a denial of service via large JSON5 documents (GHSA-3xg7-cw94-2qmp, #40)
+ - Fixed a backslash at the end of the input throwing a `TypeError` instead of a `SyntaxError` (#38, #39)
+ - Fixed the Composer install command in the README so it can be copied and run directly (#29)
+
 ## [3.0.0] - 2024-02-09
 
 You should not notice any breaking changes in this release unless you were using named parameters, or ignoring argument types defined in docblocks.
@@ -93,7 +113,8 @@ This release contains massive performance improvements of 98% or more, especiall
 ### Added
  - Initial commit
 
-[unreleased]: https://github.com/colinodell/json5/compare/v3.0.0...HEAD
+[unreleased]: https://github.com/colinodell/json5/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/colinodell/json5/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/colinodell/json5/compare/v2.3.0...v3.0.0
 [2.3.0]: https://github.com/colinodell/json5/compare/v2.2.2...v2.3.0
 [2.2.2]: https://github.com/colinodell/json5/compare/v2.2.1...v2.2.2
