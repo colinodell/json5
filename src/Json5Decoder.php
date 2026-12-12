@@ -259,6 +259,11 @@ final class Json5Decoder
                 $this->throwSyntaxError('Bad hex number');
             }
 
+            // PHP_INT_MIN has no positive int counterpart, so hexdec() can only return it as a float
+            if ($negative && \ltrim(\strtolower($hex), '0') === \dechex(\PHP_INT_MIN)) {
+                return \PHP_INT_MIN;
+            }
+
             $number = \hexdec($hex);
             if (!\is_finite((float) $number)) {
                 $this->throwSyntaxError('Bad number');

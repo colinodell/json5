@@ -296,7 +296,7 @@ class ParseTest extends TestCase
 
     public function testUnicodeEscapesInUnquotedKey()
     {
-        $this->assertSame(['ab' => 1, "\u{1F600}" => 2], Json5Decoder::decode('{\\u0061b: 1, \\uD83D\\uDE00: 2}', true));
+        $this->assertSame(['ab' => 1, "\u{10400}" => 2], Json5Decoder::decode('{\\u0061b: 1, \\uD801\\uDC00: 2}', true));
     }
 
     /**
@@ -338,7 +338,9 @@ class ParseTest extends TestCase
             'negative' => ['-0xFF', 0, -255],
             'negative zero' => ['-0x0', 0, 0],
             'largest int' => ['0x' . \dechex(\PHP_INT_MAX), 0, \PHP_INT_MAX],
-            'smallest negative float' => ['-0x8000000000000000', 0, -9223372036854775808.0],
+            'smallest int' => ['-0x' . \dechex(\PHP_INT_MIN), 0, \PHP_INT_MIN],
+            'smallest int with leading zeros' => ['-0x00' . \dechex(\PHP_INT_MIN), 0, \PHP_INT_MIN],
+            'just below the smallest int' => ['-0x1' . \str_repeat('0', \PHP_INT_SIZE * 2), 0, 2 * (float) \PHP_INT_MIN],
             'large positive' => ['0xFFFFFFFFFFFFFFFF', 0, 18446744073709551615.0],
             'large negative' => ['-0xFFFFFFFFFFFFFFFF', 0, -18446744073709551615.0],
             'large with JSON_BIGINT_AS_STRING' => ['0xFFFFFFFFFFFFFFFF', \JSON_BIGINT_AS_STRING, 18446744073709551615.0],
@@ -397,7 +399,7 @@ class ParseTest extends TestCase
     {
         return [
             'quoted key' => ["{'\\u0000a': 1}"],
-            'unquoted key' => ['{\\u0000a: 1}'],
+            'double-quoted key' => ['{"\\u0000a": 1}'],
         ];
     }
 
