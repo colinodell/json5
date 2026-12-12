@@ -34,6 +34,30 @@ final class Json5Decoder
     ) {
         $this->length = \strlen($json);
         $this->currentByte = $this->getByte(0);
+
+        // Besides rejecting malformed input, this lets PHP flag the string as valid UTF-8 so the /u matches in match()
+        // skip re-validating the whole input on every call. PHP only sets that flag after a /u match at offset 0.
+        if (\preg_match('//u', $this->json) !== 1) {
+            $this->throwSyntaxErrorAt(self::findInvalidUtf8($this->json), 'Malformed UTF-8 characters, possibly incorrectly encoded');
+        }
+    }
+
+    /**
+     * Find the byte offset of the first invalid UTF-8 sequence in a string known to contain one.
+     */
+    private static function findInvalidUtf8(string $json): int
+    {
+        // Scan in chunks: one match over a multi-megabyte subject would exceed pcre.backtrack_limit
+        $chunkSize = 65536;
+        $offset = 0;
+        do {
+            $chunk = \substr($json, $offset, $chunkSize);
+            \preg_match('/\A(?:[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})*+/', $chunk, $matches);
+            $offset += \strlen($matches[0]);
+            // A match ending in the last 3 bytes of a full chunk may just have hit a character split by the chunk boundary
+        } while (\strlen($chunk) === $chunkSize && \strlen($matches[0]) > $chunkSize - 4);
+
+        return $offset;
     }
 
     /**
@@ -137,26 +161,21 @@ final class Json5Decoder
     }
 
     /**
-     * Attempt to match a regular expression at the current position on the current line.
+     * Attempt to match a regular expression at the current position.
      *
-     * This function will not match across multiple lines.
+     * The regex must be anchored with \G and must not be able to match "\r" or "\n": unlike next(), this doesn't track line
+     * numbers.
      */
     private function match(string $regex): ?string
     {
-        $subject = \substr($this->json, $this->at);
-        // Only match on the current line
-        if ($pos = \strpos($subject, "\n")) {
-            $subject = \substr($subject, 0, $pos);
-        }
-
-        if (!\preg_match($regex, $subject, $matches, PREG_OFFSET_CAPTURE)) {
+        if (\preg_match($regex, $this->json, $matches, 0, $this->at) !== 1) {
             return null;
         }
 
-        $this->at += $matches[0][1] + \strlen($matches[0][0]);
+        $this->at += \strlen($matches[0]);
         $this->currentByte = $this->getByte($this->at);
 
-        return $matches[0][0];
+        return $matches[0];
     }
 
     /**
@@ -173,7 +192,7 @@ final class Json5Decoder
     {
         // @codingStandardsIgnoreStart
         // Be careful when editing this regex, there are a couple Unicode characters in between here -------------vv
-        $match = $this->match('/^(?:[\$_\p{L}\p{Nl}]|\\\\u[0-9A-Fa-f]{4})(?:[\$_\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}‌‍]|\\\\u[0-9A-Fa-f]{4})*/u');
+        $match = $this->match('/\G(?:[\$_\p{L}\p{Nl}]|\\\\u[0-9A-Fa-f]{4})(?:[\$_\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}‌‍]|\\\\u[0-9A-Fa-f]{4})*/u');
         // @codingStandardsIgnoreEnd
 
         if ($match === null) {
@@ -230,17 +249,17 @@ final class Json5Decoder
         switch ($base) {
             case 10:
                 // @codingStandardsIgnoreStart
-                if ((\is_numeric($this->currentByte) || $this->currentByte === '.') && ($match = $this->match('/^\d*\.?\d*/')) !== null) {
+                if ((\is_numeric($this->currentByte) || $this->currentByte === '.') && ($match = $this->match('/\G\d*\.?\d*/')) !== null) {
                     $string .= $match;
                 }
-                if (($this->currentByte === 'E' || $this->currentByte === 'e') && ($match = $this->match('/^[Ee][-+]?\d*/')) !== null) {
+                if (($this->currentByte === 'E' || $this->currentByte === 'e') && ($match = $this->match('/\G[Ee][-+]?\d*/')) !== null) {
                     $string .= $match;
                 }
                 // @codingStandardsIgnoreEnd
                 $number = $string;
                 break;
             case 16:
-                if (($match = $this->match('/^[A-Fa-f0-9]+/')) !== null) {
+                if (($match = $this->match('/\G[A-Fa-f0-9]+/')) !== null) {
                     $string .= $match;
                     $number = \hexdec($string);
                     break;
@@ -281,7 +300,7 @@ final class Json5Decoder
             }
 
             if ($this->currentByte === '\\') {
-                if ($this->peek() === 'u' && $unicodeEscaped = $this->match('/^(?:\\\\u[A-Fa-f0-9]{4})+/')) {
+                if ($this->peek() === 'u' && $unicodeEscaped = $this->match('/\G(?:\\\\u[A-Fa-f0-9]{4})+/')) {
                     try {
                         $unicodeUnescaped = \json_decode('"' . $unicodeEscaped . '"', false, 1, JSON_THROW_ON_ERROR);
                         if ($unicodeUnescaped === null && ($err = json_last_error_msg())) {
@@ -420,7 +439,7 @@ final class Json5Decoder
         while ($this->currentByte !== null) {
             if ($this->currentByte === '/') {
                 $this->comment();
-            } elseif (\preg_match('/^[ \t\r\n\v\f\xA0]/', $this->currentByte) === 1) {
+            } elseif (\preg_match('/^[ \t\r\n\v\f]/', $this->currentByte) === 1) {
                 $this->next();
             } elseif (\ord($this->currentByte) === 0xC2 && \ord($this->peek()) === 0xA0) {
                 // Non-breaking space in UTF-8
@@ -582,6 +601,22 @@ final class Json5Decoder
             '-', '+', '.' => $this->number(),
             default => \is_numeric($this->currentByte) ? $this->number() : $this->word(),
         };
+    }
+
+    /**
+     * @throws SyntaxError
+     *
+     * @phpstan-return never
+     */
+    private function throwSyntaxErrorAt(int $at, string $message): void
+    {
+        $before = \substr($this->json, 0, $at);
+        // Line breaks are counted the same way as in next()
+        $lineNumber = 1 + (int) \preg_match_all('/\r\n?|\n/', $before);
+        $lineStartsAt = \max(\strrpos("\n" . $before, "\n"), \strrpos("\r" . $before, "\r"));
+        $column = \mb_strlen(\substr($before, $lineStartsAt)) + 1;
+
+        throw new SyntaxError($message, $lineNumber, $column);
     }
 
     /**
