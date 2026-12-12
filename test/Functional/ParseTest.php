@@ -263,6 +263,185 @@ class ParseTest extends TestCase
     }
 
     /**
+     * @dataProvider dataForTestUnescapedLineTerminatorInString
+     */
+    public function testUnescapedLineTerminatorInString(string $json5, int $line, int $column)
+    {
+        try {
+            Json5Decoder::decode($json5);
+            $this->fail('Exception should have been thrown');
+        } catch (SyntaxError $e) {
+            $this->assertStringStartsWith('Bad string', $e->getMessage());
+            $this->assertSame($line, $e->getLineNumber());
+            $this->assertSame($column, $e->getColumn());
+        }
+    }
+
+    public function dataForTestUnescapedLineTerminatorInString(): array
+    {
+        return [
+            'line feed' => ["'foo\nbar'", 1, 5],
+            'carriage return' => ["'foo\rbar'", 1, 5],
+            'carriage return line feed' => ["'foo\r\nbar'", 1, 5],
+            'carriage return in double quotes' => ["\"foo\rbar\"", 1, 5],
+            'carriage return in a quoted key' => ["{'k\r': 1}", 1, 4],
+            'carriage return after a line continuation' => ["'a\\\n\rb'", 2, 1],
+        ];
+    }
+
+    public function testUnescapedLineAndParagraphSeparatorsInString()
+    {
+        $this->assertSame("a\u{2028}b\u{2029}c", Json5Decoder::decode("'a\u{2028}b\u{2029}c'"));
+    }
+
+    /**
+     * @dataProvider dataForTestValidEscapesInUnquotedKey
+     */
+    public function testValidEscapesInUnquotedKey(string $json5, string $expectedKey)
+    {
+        $this->assertSame([$expectedKey => 1], Json5Decoder::decode($json5, true));
+    }
+
+    public function dataForTestValidEscapesInUnquotedKey(): array
+    {
+        return [
+            'letters' => ['{\\u0061b: 1}', 'ab'],
+            'dollar sign' => ['{\\u0024a: 1}', '$a'],
+            'underscore' => ['{\\u005Fa: 1}', '_a'],
+            'digit after the start' => ['{a\\u0031: 1}', 'a1'],
+            'zero-width non-joiner after the start' => ['{a\\u200Cb: 1}', "a\u{200C}b"],
+            'supplementary-plane letter' => ['{\\uD801\\uDC00: 1}', "\u{10400}"],
+        ];
+    }
+
+    /**
+     * @dataProvider dataForTestInvalidEscapesInUnquotedKey
+     */
+    public function testInvalidEscapesInUnquotedKey(string $json5)
+    {
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Bad identifier as unquoted key');
+
+        Json5Decoder::decode($json5, true);
+    }
+
+    public function dataForTestInvalidEscapesInUnquotedKey(): array
+    {
+        return [
+            'space' => ['{a\\u0020b: 1}'],
+            'NUL' => ['{\\u0000a: 1}'],
+            'hyphen' => ['{a\\u002Db: 1}'],
+            'digit at the start' => ['{\\u0031a: 1}'],
+            'zero-width non-joiner at the start' => ['{\\u200Ca: 1}'],
+            'emoji' => ['{\\uD83D\\uDE00: 1}'],
+        ];
+    }
+
+    /**
+     * @dataProvider dataForTestUnpairedSurrogateInUnquotedKey
+     */
+    public function testUnpairedSurrogateInUnquotedKey(string $json5, int $column)
+    {
+        try {
+            Json5Decoder::decode($json5);
+            $this->fail('Exception should have been thrown');
+        } catch (SyntaxError $e) {
+            $this->assertStringStartsWith('Single unpaired UTF-16 surrogate', $e->getMessage());
+            $this->assertSame(1, $e->getLineNumber());
+            $this->assertSame($column, $e->getColumn());
+        }
+    }
+
+    public function dataForTestUnpairedSurrogateInUnquotedKey(): array
+    {
+        return [
+            'high surrogate' => ['{a\\uD800: 1}', 9],
+            'low surrogate' => ['{\\uDC00a: 1}', 9],
+            'mid-identifier' => ['{a\\uD83Db: 1}', 10],
+        ];
+    }
+
+    /**
+     * @dataProvider dataForTestHexadecimal
+     */
+    public function testHexadecimal(string $json5, int $flags, int|float $expected)
+    {
+        $this->assertSame($expected, Json5Decoder::decode($json5, false, 512, $flags));
+    }
+
+    public function dataForTestHexadecimal(): array
+    {
+        return [
+            'positive sign' => ['+0xFF', 0, 255],
+            'negative' => ['-0xFF', 0, -255],
+            'negative zero' => ['-0x0', 0, 0],
+            'largest int' => ['0x' . \dechex(\PHP_INT_MAX), 0, \PHP_INT_MAX],
+            'smallest int' => ['-0x' . \dechex(\PHP_INT_MIN), 0, \PHP_INT_MIN],
+            'smallest int with leading zeros' => ['-0x00' . \dechex(\PHP_INT_MIN), 0, \PHP_INT_MIN],
+            'just below the smallest int' => ['-0x1' . \str_repeat('0', \PHP_INT_SIZE * 2), 0, 2 * (float) \PHP_INT_MIN],
+            'large positive' => ['0xFFFFFFFFFFFFFFFF', 0, 18446744073709551615.0],
+            'large negative' => ['-0xFFFFFFFFFFFFFFFF', 0, -18446744073709551615.0],
+            'large with JSON_BIGINT_AS_STRING' => ['0xFFFFFFFFFFFFFFFF', \JSON_BIGINT_AS_STRING, 18446744073709551615.0],
+        ];
+    }
+
+    public function testHexadecimalOverflowingToInfinity()
+    {
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Bad number');
+
+        Json5Decoder::decode('0x' . str_repeat('F', 300));
+    }
+
+    /**
+     * @dataProvider dataForTestTrailingZeroAfterValue
+     */
+    public function testTrailingZeroAfterValue(string $json5)
+    {
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Syntax error');
+
+        Json5Decoder::decode($json5);
+    }
+
+    public function dataForTestTrailingZeroAfterValue(): array
+    {
+        return [
+            'number' => ['1 0'],
+            'array' => ['[1] 0'],
+            'object' => ['{a: 1}0'],
+            'string' => ["'a'0"],
+        ];
+    }
+
+    /**
+     * @dataProvider dataForTestNulAtStartOfKey
+     */
+    public function testNulAtStartOfKeyInObjectMode(string $json5)
+    {
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('The decoded property name is invalid');
+
+        Json5Decoder::decode($json5);
+    }
+
+    /**
+     * @dataProvider dataForTestNulAtStartOfKey
+     */
+    public function testNulAtStartOfKeyInAssociativeMode(string $json5)
+    {
+        $this->assertSame(["\0a" => 1], Json5Decoder::decode($json5, true));
+    }
+
+    public function dataForTestNulAtStartOfKey(): array
+    {
+        return [
+            'quoted key' => ["{'\\u0000a': 1}"],
+            'double-quoted key' => ['{"\\u0000a": 1}'],
+        ];
+    }
+
+    /**
      * @dataProvider dataForTestErrorPositionAfterLineContinuation
      */
     public function testErrorPositionAfterLineContinuation(string $json5)

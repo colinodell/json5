@@ -16,6 +16,10 @@ namespace ColinODell\Json5;
 
 final class Json5Decoder
 {
+    // Regex character-class contents for ES5 IdentifierStart and IdentifierPart (ZWNJ and ZWJ are allowed as parts)
+    private const IDENTIFIER_START = '\$_\p{L}\p{Nl}';
+    private const IDENTIFIER_PART = self::IDENTIFIER_START . '\p{Mn}\p{Mc}\p{Nd}\p{Pc}\x{200C}\x{200D}';
+
     private int $length;
     private int $at = 0;
     private ?string $currentByte;
@@ -53,9 +57,10 @@ final class Json5Decoder
         do {
             $chunk = \substr($json, $offset, $chunkSize);
             \preg_match('/\A(?:[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})*+/', $chunk, $matches);
-            $offset += \strlen($matches[0]);
+            $validLength = \strlen($matches[0] ?? '');
+            $offset += $validLength;
             // A match ending in the last 3 bytes of a full chunk may just have hit a character split by the chunk boundary
-        } while (\strlen($chunk) === $chunkSize && \strlen($matches[0]) > $chunkSize - 4);
+        } while (\strlen($chunk) === $chunkSize && $validLength > $chunkSize - 4);
 
         return $offset;
     }
@@ -66,23 +71,25 @@ final class Json5Decoder
      * The parameters exactly match PHP's json_decode() function - see
      * http://php.net/manual/en/function.json-decode.php for more information.
      *
-     * @param string $json        The JSON string being decoded.
-     * @param bool   $associative When TRUE, returned objects will be converted into associative arrays.
-     * @param int    $depth       User specified recursion depth.
-     * @param int    $flags       Bitmask of JSON decode options.
+     * @param string    $json        The JSON string being decoded.
+     * @param bool|null $associative When TRUE, returned objects will be converted into associative arrays.
+     * @param int       $depth       User specified recursion depth.
+     * @param int       $flags       Bitmask of JSON decode options.
      *
      * @throws SyntaxError if the JSON encoded string could not be parsed.
      */
     public static function decode(string $json, ?bool $associative = false, int $depth = 512, int $flags = 0): mixed
     {
-        // Try parsing with json_decode first, since that's much faster
-        try {
-            $result = \json_decode($json, $associative, $depth, $flags);
-            if (\json_last_error() === \JSON_ERROR_NONE) {
-                return $result;
+        // Try parsing with json_decode first, since that's much faster (it throws on a depth below 1)
+        if ($depth >= 1) {
+            try {
+                $result = \json_decode($json, $associative, $depth, $flags);
+                if (\json_last_error() === \JSON_ERROR_NONE) {
+                    return $result;
+                }
+            } catch (\Throwable $e) {
+                // ignore exception, continue parsing as JSON5
             }
-        } catch (\Throwable $e) {
-            // ignore exception, continue parsing as JSON5
         }
 
         // Fall back to JSON5 if that fails
@@ -93,7 +100,7 @@ final class Json5Decoder
 
         $result = $decoder->value();
         $decoder->white();
-        if ($decoder->currentByte) {
+        if ($decoder->currentByte !== null) {
             $decoder->throwSyntaxError('Syntax error');
         }
 
@@ -123,8 +130,6 @@ final class Json5Decoder
      */
     private function next(): void
     {
-        // Get the next character. When there are no more characters,
-        // return the empty string.
         if ($this->currentByte === "\n" || ($this->currentByte === "\r" && $this->peek() !== "\n")) {
             $this->lineNumber++;
             $this->currentLineStartsAt = $this->at + 1;
@@ -190,100 +195,131 @@ final class Json5Decoder
      */
     private function identifier(): string
     {
-        // @codingStandardsIgnoreStart
-        // Be careful when editing this regex, there are a couple Unicode characters in between here -------------vv
-        $match = $this->match('/\G(?:[\$_\p{L}\p{Nl}]|\\\\u[0-9A-Fa-f]{4})(?:[\$_\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}‌‍]|\\\\u[0-9A-Fa-f]{4})*/u');
-        // @codingStandardsIgnoreEnd
+        $match = $this->match(
+            '/\G(?:[' . self::IDENTIFIER_START . ']|\\\\u[0-9A-Fa-f]{4})(?:[' . self::IDENTIFIER_PART . ']|\\\\u[0-9A-Fa-f]{4})*/u'
+        );
 
         if ($match === null) {
             $this->throwSyntaxError('Bad identifier as unquoted key');
         }
 
-        // Un-escape escaped Unicode chars
-        $unescaped = \preg_replace_callback('/(?:\\\\u[0-9A-Fa-f]{4})+/', function ($m) {
-            return \json_decode('"'.$m[0].'"');
-        }, $match);
+        if (!\str_contains($match, '\\')) {
+            return $match;
+        }
+
+        $unescaped = \preg_replace_callback(
+            '/(?:\\\\u[0-9A-Fa-f]{4})+/',
+            fn (array $m): string => $this->decodeUnicodeEscapes($m[0]),
+            $match
+        );
+        \assert($unescaped !== null);
+
+        // Escaped characters must still be valid identifier characters
+        if (\preg_match('/\A[' . self::IDENTIFIER_START . '][' . self::IDENTIFIER_PART . ']*\z/u', $unescaped) !== 1) {
+            $this->throwSyntaxError('Bad identifier as unquoted key');
+        }
 
         return $unescaped;
     }
 
+    /**
+     * Decode a run of one or more \uXXXX escapes, which may encode surrogate pairs.
+     */
+    private function decodeUnicodeEscapes(string $escaped): string
+    {
+        try {
+            $decoded = \json_decode('"' . $escaped . '"', false, 1, \JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            $this->throwSyntaxError($e->getMessage());
+        }
+
+        \assert(\is_string($decoded));
+
+        return $decoded;
+    }
+
     private function number(): int|float|string
     {
-        $number = null;
-        $sign = '';
-        $string = '';
-        $base = 10;
-
+        $negative = false;
         if ($this->currentByte === '-' || $this->currentByte === '+') {
-            $sign = $this->currentByte;
+            $negative = $this->currentByte === '-';
             $this->next();
         }
 
-        // support for Infinity
         if ($this->currentByte === 'I') {
             $this->word();
 
-            return ($sign === '-') ? -INF : INF;
+            return $negative ? -INF : INF;
         }
 
-        // support for NaN
         if ($this->currentByte === 'N') {
-            $number = $this->word();
+            $this->word();
 
-            // ignore sign as -NaN also is NaN
-            return $number;
+            // -NaN is also NaN
+            return NAN;
         }
 
-        if ($this->currentByte === '0') {
-            $string .= $this->currentByte;
+        if ($this->currentByte === '0' && ($this->peek() === 'x' || $this->peek() === 'X')) {
             $this->next();
-            if ($this->currentByte === 'x' || $this->currentByte === 'X') {
-                $string .= $this->currentByte;
-                $this->next();
-                $base = 16;
-            } elseif (\is_numeric($this->currentByte)) {
-                $this->throwSyntaxError('Octal literal');
-            }
-        }
-
-        switch ($base) {
-            case 10:
-                // @codingStandardsIgnoreStart
-                if ((\is_numeric($this->currentByte) || $this->currentByte === '.') && ($match = $this->match('/\G\d*\.?\d*/')) !== null) {
-                    $string .= $match;
-                }
-                if (($this->currentByte === 'E' || $this->currentByte === 'e') && ($match = $this->match('/\G[Ee][-+]?\d*/')) !== null) {
-                    $string .= $match;
-                }
-                // @codingStandardsIgnoreEnd
-                $number = $string;
-                break;
-            case 16:
-                if (($match = $this->match('/\G[A-Fa-f0-9]+/')) !== null) {
-                    $string .= $match;
-                    $number = \hexdec($string);
-                    break;
-                }
+            $this->next();
+            $hex = $this->match('/\G[A-Fa-f0-9]+/');
+            if ($hex === null) {
                 $this->throwSyntaxError('Bad hex number');
+            }
+
+            // PHP_INT_MIN has no positive int counterpart, so hexdec() can only return it as a float
+            if ($negative && \ltrim(\strtolower($hex), '0') === \dechex(\PHP_INT_MIN)) {
+                return \PHP_INT_MIN;
+            }
+
+            $number = \hexdec($hex);
+            if (!\is_finite((float) $number)) {
+                $this->throwSyntaxError('Bad number');
+            }
+
+            return $negative ? -$number : $number;
         }
 
-        if ($sign === '-') {
-            $number = '-' . $number;
-        }
-
-        if (!\is_numeric($number) || !\is_finite($number)) {
+        $number = ($negative ? '-' : '') . $this->decimalLiteral();
+        if (!\is_numeric($number) || !\is_finite((float) $number)) {
             $this->throwSyntaxError('Bad number');
         }
 
         // Adding 0 will automatically cast this to an int or float
         $asIntOrFloat = $number + 0;
 
-        $isIntLike = preg_match('/^-?\d+$/', $number) === 1;
-        if ($this->castBigIntToString && $isIntLike && is_float($asIntOrFloat)) {
+        if ($this->castBigIntToString && \is_float($asIntOrFloat) && \preg_match('/^-?\d+$/', $number) === 1) {
             return $number;
         }
 
         return $asIntOrFloat;
+    }
+
+    /**
+     * Scan an unsigned decimal literal, which may not be valid; number() checks that.
+     */
+    private function decimalLiteral(): string
+    {
+        $string = '';
+
+        if ($this->currentByte === '0') {
+            $string = '0';
+            $this->next();
+            if (\is_numeric($this->currentByte)) {
+                $this->throwSyntaxError('Octal literal');
+            }
+        }
+
+        // @codingStandardsIgnoreStart
+        if ((\is_numeric($this->currentByte) || $this->currentByte === '.') && ($match = $this->match('/\G\d*\.?\d*/')) !== null) {
+            $string .= $match;
+        }
+        if (($this->currentByte === 'E' || $this->currentByte === 'e') && ($match = $this->match('/\G[Ee][-+]?\d*/')) !== null) {
+            $string .= $match;
+        }
+        // @codingStandardsIgnoreEnd
+
+        return $string;
     }
 
     private function string(): string
@@ -300,72 +336,85 @@ final class Json5Decoder
             }
 
             if ($this->currentByte === '\\') {
-                if ($this->peek() === 'u' && $unicodeEscaped = $this->match('/\G(?:\\\\u[A-Fa-f0-9]{4})+/')) {
-                    try {
-                        $unicodeUnescaped = \json_decode('"' . $unicodeEscaped . '"', false, 1, JSON_THROW_ON_ERROR);
-                        if ($unicodeUnescaped === null && ($err = json_last_error_msg())) {
-                            throw new \JsonException($err);
-                        }
-                        $string .= $unicodeUnescaped;
-                    } catch (\JsonException $e) {
-                        $this->throwSyntaxError($e->getMessage());
-                    }
-                    continue;
-                }
-
-                $this->next();
-                if ($this->currentByte === null) {
+                $unescaped = $this->escapeSequence();
+                if ($unescaped === null) {
                     break;
                 }
 
-                if ($this->currentByte === "\r") {
-                    if ($this->peek() === "\n") {
-                        $this->next();
-                    }
-                } elseif ($this->currentByte === "\xE2" && $this->peek() === "\x80" && \in_array($this->getByte($this->at + 2), ["\xA8", "\xA9"], true)) {
-                    // Line continuation with U+2028 (line separator) or U+2029 (paragraph separator)
-                    $this->next();
-                    $this->next();
-                    $this->lineNumber++;
-                    $this->currentLineStartsAt = $this->at + 1;
-                } elseif (($escapee = self::getEscapee($this->currentByte)) !== null) {
-                    $string .= $escapee;
-                } elseif ($this->currentByte === '0') {
-                    // \0 is only allowed when it is not followed by a decimal digit
-                    if (\ctype_digit((string) $this->peek())) {
-                        break;
-                    }
-
-                    $string .= "\0";
-                } elseif ($this->currentByte === 'x') {
-                    $hex = \substr($this->json, $this->at + 1, 2);
-                    if (\strlen($hex) !== 2 || !\ctype_xdigit($hex)) {
-                        break;
-                    }
-
-                    $string .= \mb_chr((int) \hexdec($hex), 'UTF-8');
-                    $this->at += 3;
-                    $this->currentByte = $this->getByte($this->at);
-                    continue;
-                } elseif (\ctype_digit($this->currentByte) || $this->currentByte === 'u') {
-                    break;
-                } else {
-                    // Any other character escapes to itself (NonEscapeCharacter in the JSON5 spec)
-                    $string .= $this->currentByte;
-                }
-            } elseif ($this->currentByte === "\n") {
-                // unescaped newlines are invalid; see:
-                // https://github.com/json5/json5/issues/24
-                // @todo this feels special-cased; are there other invalid unescaped chars?
-                break;
-            } else {
-                $string .= $this->currentByte;
+                $string .= $unescaped;
+                continue;
             }
 
+            // The only line terminators JSON5 allows unescaped in strings are U+2028 and U+2029
+            if ($this->currentByte === "\n" || $this->currentByte === "\r") {
+                break;
+            }
+
+            $string .= $this->currentByte;
             $this->next();
         }
 
         $this->throwSyntaxError('Bad string');
+    }
+
+    /**
+     * Consume the escape sequence starting at the current backslash and return what it stands for, or null if it is
+     * invalid.
+     */
+    private function escapeSequence(): ?string
+    {
+        if ($this->peek() === 'u' && ($unicodeEscaped = $this->match('/\G(?:\\\\u[A-Fa-f0-9]{4})+/')) !== null) {
+            return $this->decodeUnicodeEscapes($unicodeEscaped);
+        }
+
+        $this->next();
+        if ($this->currentByte === null) {
+            return null;
+        }
+
+        if ($this->currentByte === 'x') {
+            $hex = \substr($this->json, $this->at + 1, 2);
+            if (\strlen($hex) !== 2 || !\ctype_xdigit($hex)) {
+                return null;
+            }
+
+            $this->at += 3;
+            $this->currentByte = $this->getByte($this->at);
+
+            return (string) \mb_chr((int) \hexdec($hex), 'UTF-8');
+        }
+
+        if ($this->currentByte === "\r") {
+            if ($this->peek() === "\n") {
+                $this->next();
+            }
+            $unescaped = '';
+        } elseif ($this->currentByte === "\xE2" && $this->peek() === "\x80" && \in_array($this->getByte($this->at + 2), ["\xA8", "\xA9"], true)) {
+            // Line continuation with U+2028 (line separator) or U+2029 (paragraph separator)
+            $this->next();
+            $this->next();
+            $this->lineNumber++;
+            $this->currentLineStartsAt = $this->at + 1;
+            $unescaped = '';
+        } elseif (($escapee = self::getEscapee($this->currentByte)) !== null) {
+            $unescaped = $escapee;
+        } elseif ($this->currentByte === '0') {
+            // \0 is only allowed when it is not followed by a decimal digit
+            if (\ctype_digit((string) $this->peek())) {
+                return null;
+            }
+
+            $unescaped = "\0";
+        } elseif (\ctype_digit($this->currentByte) || $this->currentByte === 'u') {
+            return null;
+        } else {
+            // Any other character escapes to itself (NonEscapeCharacter in the JSON5 spec)
+            $unescaped = $this->currentByte;
+        }
+
+        $this->next();
+
+        return $unescaped;
     }
 
     /**
@@ -441,7 +490,7 @@ final class Json5Decoder
                 $this->comment();
             } elseif (\preg_match('/^[ \t\r\n\v\f]/', $this->currentByte) === 1) {
                 $this->next();
-            } elseif (\ord($this->currentByte) === 0xC2 && \ord($this->peek()) === 0xA0) {
+            } elseif ($this->currentByte === "\xC2" && $this->peek() === "\xA0") {
                 // Non-breaking space in UTF-8
                 $this->next();
                 $this->next();
@@ -496,6 +545,9 @@ final class Json5Decoder
         $this->throwSyntaxError('Unexpected ' . self::renderChar($this->currentChar()));
     }
 
+    /**
+     * @return list<mixed>
+     */
     private function arr(): array
     {
         $arr = [];
@@ -537,8 +589,10 @@ final class Json5Decoder
 
     /**
      * Parse an object value
+     *
+     * @return array<array-key, mixed>|\stdClass
      */
-    private function obj(): array|object
+    private function obj(): array|\stdClass
     {
         $object = $this->associative ? [] : new \stdClass;
 
@@ -563,8 +617,13 @@ final class Json5Decoder
                 $key = $this->identifier();
             }
 
+            if (!$this->associative && \str_starts_with($key, "\0")) {
+                $this->throwSyntaxError('The decoded property name is invalid');
+            }
+
             $this->white();
             $this->nextOrFail(':');
+
             if ($this->associative) {
                 $object[$key] = $this->value();
             } else {
@@ -613,8 +672,8 @@ final class Json5Decoder
         $before = \substr($this->json, 0, $at);
         // Line breaks are counted the same way as in next()
         $lineNumber = 1 + (int) \preg_match_all('/\r\n?|\n/', $before);
-        $lineStartsAt = \max(\strrpos("\n" . $before, "\n"), \strrpos("\r" . $before, "\r"));
-        $column = \mb_strlen(\substr($before, $lineStartsAt)) + 1;
+        $lastLineLength = \strcspn(\strrev($before), "\r\n");
+        $column = \mb_strlen(\substr($before, \strlen($before) - $lastLineLength)) + 1;
 
         throw new SyntaxError($message, $lineNumber, $column);
     }
