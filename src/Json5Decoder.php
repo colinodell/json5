@@ -590,7 +590,7 @@ final class Json5Decoder
     /**
      * Parse an object value
      *
-     * @return array<string, mixed>|\stdClass
+     * @return array<array-key, mixed>|\stdClass
      */
     private function obj(): array|\stdClass
     {
