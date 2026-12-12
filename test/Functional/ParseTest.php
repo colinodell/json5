@@ -294,9 +294,47 @@ class ParseTest extends TestCase
         $this->assertSame("a\u{2028}b\u{2029}c", Json5Decoder::decode("'a\u{2028}b\u{2029}c'"));
     }
 
-    public function testUnicodeEscapesInUnquotedKey()
+    /**
+     * @dataProvider dataForTestValidEscapesInUnquotedKey
+     */
+    public function testValidEscapesInUnquotedKey(string $json5, string $expectedKey)
     {
-        $this->assertSame(['ab' => 1, "\u{10400}" => 2], Json5Decoder::decode('{\\u0061b: 1, \\uD801\\uDC00: 2}', true));
+        $this->assertSame([$expectedKey => 1], Json5Decoder::decode($json5, true));
+    }
+
+    public function dataForTestValidEscapesInUnquotedKey(): array
+    {
+        return [
+            'letters' => ['{\\u0061b: 1}', 'ab'],
+            'dollar sign' => ['{\\u0024a: 1}', '$a'],
+            'underscore' => ['{\\u005Fa: 1}', '_a'],
+            'digit after the start' => ['{a\\u0031: 1}', 'a1'],
+            'zero-width non-joiner after the start' => ['{a\\u200Cb: 1}', "a\u{200C}b"],
+            'supplementary-plane letter' => ['{\\uD801\\uDC00: 1}', "\u{10400}"],
+        ];
+    }
+
+    /**
+     * @dataProvider dataForTestInvalidEscapesInUnquotedKey
+     */
+    public function testInvalidEscapesInUnquotedKey(string $json5)
+    {
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Bad identifier as unquoted key');
+
+        Json5Decoder::decode($json5, true);
+    }
+
+    public function dataForTestInvalidEscapesInUnquotedKey(): array
+    {
+        return [
+            'space' => ['{a\\u0020b: 1}'],
+            'NUL' => ['{\\u0000a: 1}'],
+            'hyphen' => ['{a\\u002Db: 1}'],
+            'digit at the start' => ['{\\u0031a: 1}'],
+            'zero-width non-joiner at the start' => ['{\\u200Ca: 1}'],
+            'emoji' => ['{\\uD83D\\uDE00: 1}'],
+        ];
     }
 
     /**

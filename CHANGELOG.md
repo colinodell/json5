@@ -12,6 +12,7 @@ Updates should follow the [Keep a CHANGELOG](http://keepachangelog.com/) princip
 ### Fixed
  - Fixed unescaped carriage returns being accepted inside strings; they now throw a `SyntaxError`, since JSON5 only allows unescaped U+2028 and U+2029 line terminators
  - Fixed unpaired surrogate escapes in unquoted keys (e.g. `{a\uD800: 1}`) being silently dropped from the key instead of throwing a `SyntaxError`
+ - Fixed `\uXXXX` escapes in unquoted keys accepting characters that are not valid in identifiers (e.g. `{a b: 1}` or an escaped emoji); these now throw a `SyntaxError`, as JSON5 requires
  - Fixed a trailing `0` after a complete value (e.g. `[1] 0`) being silently ignored instead of throwing a `SyntaxError`
  - Fixed keys starting with a NUL character throwing an `Error` instead of a `SyntaxError` when decoding to objects
  - Fixed precision loss when decoding large negative hexadecimal numbers

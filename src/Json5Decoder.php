@@ -16,6 +16,10 @@ namespace ColinODell\Json5;
 
 final class Json5Decoder
 {
+    // Regex character-class contents for ES5 IdentifierStart and IdentifierPart (ZWNJ and ZWJ are allowed as parts)
+    private const IDENTIFIER_START = '\$_\p{L}\p{Nl}';
+    private const IDENTIFIER_PART = self::IDENTIFIER_START . '\p{Mn}\p{Mc}\p{Nd}\p{Pc}\x{200C}\x{200D}';
+
     private int $length;
     private int $at = 0;
     private ?string $currentByte;
@@ -191,10 +195,9 @@ final class Json5Decoder
      */
     private function identifier(): string
     {
-        // @codingStandardsIgnoreStart
-        // Be careful when editing this regex, there are a couple Unicode characters in between here -------------vv
-        $match = $this->match('/\G(?:[\$_\p{L}\p{Nl}]|\\\\u[0-9A-Fa-f]{4})(?:[\$_\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}‌‍]|\\\\u[0-9A-Fa-f]{4})*/u');
-        // @codingStandardsIgnoreEnd
+        $match = $this->match(
+            '/\G(?:[' . self::IDENTIFIER_START . ']|\\\\u[0-9A-Fa-f]{4})(?:[' . self::IDENTIFIER_PART . ']|\\\\u[0-9A-Fa-f]{4})*/u'
+        );
 
         if ($match === null) {
             $this->throwSyntaxError('Bad identifier as unquoted key');
@@ -210,6 +213,11 @@ final class Json5Decoder
             $match
         );
         \assert($unescaped !== null);
+
+        // Escaped characters must still be valid identifier characters
+        if (\preg_match('/\A[' . self::IDENTIFIER_START . '][' . self::IDENTIFIER_PART . ']*\z/u', $unescaped) !== 1) {
+            $this->throwSyntaxError('Bad identifier as unquoted key');
+        }
 
         return $unescaped;
     }
