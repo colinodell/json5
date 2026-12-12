@@ -24,6 +24,9 @@ class MatchTest extends TestCase
      */
     public function testDecoding(string $json, $expected)
     {
+        \json_decode($json);
+        $this->assertNotSame(\JSON_ERROR_NONE, \json_last_error(), 'Valid JSON skips the JSON5 parser, so it would not test anything here');
+
         $this->assertSame($expected, json5_decode($json, true));
     }
 
@@ -37,11 +40,11 @@ class MatchTest extends TestCase
             'decimal and exponent'               => ['[1.5e3, .5, 5., +1, 1E-2, 1e+2]', [1500.0, 0.5, 5.0, 1, 0.01, 100.0]],
             'hex'                                => ['[0xFF, -0x10, 0Xab]', [255, -16, 171]],
             'hex at EOF'                         => ['0x1F', 31],
-            'number at EOF'                      => ['12.5', 12.5],
-            'number before newline'              => ["[1\n,2]", [1, 2]],
-            'unicode escape run'                 => ['"\u0041\u0042x"', 'ABx'],
-            'unicode escape run at end of string' => ['"x\u0041\u0042"', 'xAB'],
-            'unicode escape surrogate pair'      => ['"\uD83D\uDE00"', "\u{1F600}"],
+            'number at EOF'                      => ['+12.5', 12.5],
+            'number before newline'              => ["[1\n,2,]", [1, 2]],
+            'unicode escape run'                 => ["'\\u0041\\u0042x'", 'ABx'],
+            'unicode escape run at end of string' => ["'x\\u0041\\u0042'", 'xAB'],
+            'unicode escape surrogate pair'      => ["'\\uD83D\\uDE00'", "\u{1F600}"],
         ];
     }
 
