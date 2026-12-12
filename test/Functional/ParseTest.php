@@ -189,6 +189,78 @@ class ParseTest extends TestCase
         $this->assertSame(3, Json5Decoder::decode(chr(0xA0) . ' 3 '));
     }
 
+    /**
+     * @dataProvider dataForTestEscapeSequences
+     */
+    public function testEscapeSequences(string $json5, string $expected)
+    {
+        $this->assertSame($expected, Json5Decoder::decode($json5));
+    }
+
+    public function dataForTestEscapeSequences(): array
+    {
+        return [
+            'null character' => ["'\\0'", "\0"],
+            'null character before a non-digit' => ["'a\\0b'", "a\0b"],
+            'vertical tab' => ["'\\v'", "\v"],
+            'hex escape' => ["'\\x41'", 'A'],
+            'hex escape above 0x7F' => ["'\\xe9'", 'é'],
+            'consecutive hex escapes' => ["'\\x41\\x42\\x43'", 'ABC'],
+            'non-escape character' => ["'\\a\\q\\Z'", 'aqZ'],
+            'escaped multibyte character' => ["'\\é'", 'é'],
+            'escaped line separator' => ["'a\\\u{2028}b'", 'ab'],
+            'escaped paragraph separator' => ["'a\\\u{2029}b'", 'ab'],
+        ];
+    }
+
+    /**
+     * @dataProvider dataForTestInvalidEscapeSequences
+     */
+    public function testInvalidEscapeSequences(string $json5)
+    {
+        $this->expectException(SyntaxError::class);
+
+        Json5Decoder::decode($json5);
+    }
+
+    public function dataForTestInvalidEscapeSequences(): array
+    {
+        return [
+            'null character before a digit' => ["'\\01'"],
+            'decimal digit' => ["'\\1'"],
+            'short hex escape' => ["'\\x4'"],
+            'hex escape at end of input' => ["'\\x4"],
+            'non-hex escape' => ["'\\xZZ'"],
+            'short unicode escape' => ["'\\u004'"],
+            'backslash at end of input' => ["'\\"],
+        ];
+    }
+
+    /**
+     * @dataProvider dataForTestErrorPositionAfterLineContinuation
+     */
+    public function testErrorPositionAfterLineContinuation(string $json5)
+    {
+        try {
+            Json5Decoder::decode($json5);
+            $this->fail('Exception should have been thrown');
+        } catch (SyntaxError $e) {
+            $this->assertSame(2, $e->getLineNumber());
+            $this->assertSame(4, $e->getColumn());
+        }
+    }
+
+    public function dataForTestErrorPositionAfterLineContinuation(): array
+    {
+        return [
+            'line feed' => ["'a\\\nb' x"],
+            'carriage return' => ["'a\\\rb' x"],
+            'carriage return line feed' => ["'a\\\r\nb' x"],
+            'line separator' => ["'a\\\u{2028}b' x"],
+            'paragraph separator' => ["'a\\\u{2029}b' x"],
+        ];
+    }
+
     public function testNonBreakingSpaceInUTF8()
     {
         $this->assertSame(3, Json5Decoder::decode(chr(0xC2) . chr(0xA0) . ' 3 '));
