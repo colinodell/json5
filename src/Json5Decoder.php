@@ -307,6 +307,8 @@ final class Json5Decoder
                     // Line continuation with U+2028 (line separator) or U+2029 (paragraph separator)
                     $this->next();
                     $this->next();
+                    $this->lineNumber++;
+                    $this->currentLineStartsAt = $this->at + 1;
                 } elseif (($escapee = self::getEscapee($this->currentByte)) !== null) {
                     $string .= $escapee;
                 } elseif ($this->currentByte === '0') {

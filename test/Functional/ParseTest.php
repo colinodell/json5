@@ -234,6 +234,31 @@ class ParseTest extends TestCase
         ];
     }
 
+    /**
+     * @dataProvider dataForTestErrorPositionAfterLineContinuation
+     */
+    public function testErrorPositionAfterLineContinuation(string $json5)
+    {
+        try {
+            Json5Decoder::decode($json5);
+            $this->fail('Exception should have been thrown');
+        } catch (SyntaxError $e) {
+            $this->assertSame(2, $e->getLineNumber());
+            $this->assertSame(4, $e->getColumn());
+        }
+    }
+
+    public function dataForTestErrorPositionAfterLineContinuation(): array
+    {
+        return [
+            'line feed' => ["'a\\\nb' x"],
+            'carriage return' => ["'a\\\rb' x"],
+            'carriage return line feed' => ["'a\\\r\nb' x"],
+            'line separator' => ["'a\\\u{2028}b' x"],
+            'paragraph separator' => ["'a\\\u{2029}b' x"],
+        ];
+    }
+
     public function testNonBreakingSpaceInUTF8()
     {
         $this->assertSame(3, Json5Decoder::decode(chr(0xC2) . chr(0xA0) . ' 3 '));
