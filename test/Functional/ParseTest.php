@@ -337,7 +337,7 @@ class ParseTest extends TestCase
             'positive sign' => ['+0xFF', 0, 255],
             'negative' => ['-0xFF', 0, -255],
             'negative zero' => ['-0x0', 0, 0],
-            'largest int' => ['0x7FFFFFFFFFFFFFFF', 0, \PHP_INT_MAX],
+            'largest int' => ['0x' . \dechex(\PHP_INT_MAX), 0, \PHP_INT_MAX],
             'smallest negative float' => ['-0x8000000000000000', 0, -9223372036854775808.0],
             'large positive' => ['0xFFFFFFFFFFFFFFFF', 0, 18446744073709551615.0],
             'large negative' => ['-0xFFFFFFFFFFFFFFFF', 0, -18446744073709551615.0],
