@@ -5,3 +5,7 @@ rules:
     # We do want json5_decode() exposed as a global function
     php.use_global_variable_or_function:
         enabled: false
+
+    # Keeping editor folders like .idea ignored here helps contributors who lack a global gitignore
+    git.user_specific_ignored_file:
+        enabled: false

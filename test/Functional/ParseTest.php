@@ -263,6 +263,53 @@ class ParseTest extends TestCase
     }
 
     /**
+     * @dataProvider dataForTestUnescapedLineTerminatorInString
+     */
+    public function testUnescapedLineTerminatorInString(string $json5)
+    {
+        try {
+            Json5Decoder::decode($json5);
+            $this->fail('Exception should have been thrown');
+        } catch (SyntaxError $e) {
+            $this->assertStringStartsWith('Bad string', $e->getMessage());
+            $this->assertSame(1, $e->getLineNumber());
+            $this->assertSame(5, $e->getColumn());
+        }
+    }
+
+    public function dataForTestUnescapedLineTerminatorInString(): array
+    {
+        return [
+            'line feed' => ["'foo\nbar'"],
+            'carriage return' => ["'foo\rbar'"],
+            'carriage return line feed' => ["'foo\r\nbar'"],
+        ];
+    }
+
+    public function testUnescapedLineAndParagraphSeparatorsInString()
+    {
+        $this->assertSame("a\u{2028}b\u{2029}c", Json5Decoder::decode("'a\u{2028}b\u{2029}c'"));
+    }
+
+    public function testUnicodeEscapesInUnquotedKey()
+    {
+        $this->assertSame(['ab' => 1, "\u{1F600}" => 2], Json5Decoder::decode('{\\u0061b: 1, \\uD83D\\uDE00: 2}', true));
+    }
+
+    public function testUnpairedSurrogateInUnquotedKey()
+    {
+        $this->expectException(SyntaxError::class);
+
+        Json5Decoder::decode('{a\\uD800: 1}');
+    }
+
+    public function testLargeNegativeHexadecimal()
+    {
+        $this->assertSame(-18446744073709551615.0, Json5Decoder::decode('-0xFFFFFFFFFFFFFFFF'));
+        $this->assertSame(-255, Json5Decoder::decode('-0xFF'));
+    }
+
+    /**
      * @dataProvider dataForTestErrorPositionAfterLineContinuation
      */
     public function testErrorPositionAfterLineContinuation(string $json5)

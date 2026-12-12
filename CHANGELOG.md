@@ -6,6 +6,14 @@ Updates should follow the [Keep a CHANGELOG](http://keepachangelog.com/) princip
 
 ## [Unreleased][unreleased]
 
+### Changed
+ - Raised PHPStan from level 5 to max, and documented `$depth` as `int<1, max>` to match `json_decode()`
+
+### Fixed
+ - Fixed unescaped carriage returns being accepted inside strings; JSON5 only allows unescaped U+2028 and U+2029 line terminators
+ - Fixed an unpaired surrogate escape in an unquoted key (e.g. `{a\uD800: 1}`) silently producing an empty key instead of throwing a `SyntaxError`
+ - Fixed precision loss when decoding large negative hexadecimal numbers
+
 ## [3.1.0] - 2026-12-12
 
 This release fixes a denial-of-service vulnerability (GHSA-3xg7-cw94-2qmp): parsing time grew quadratically with the size of JSON5 input. It also starts rejecting input that is not valid UTF-8 (see **Changed** below).
