@@ -6,16 +6,20 @@ Updates should follow the [Keep a CHANGELOG](http://keepachangelog.com/) princip
 
 ## [Unreleased][unreleased]
 
+## [3.1.1] - 2026-12-12
+
+This release fixes several cases where invalid JSON5 was accepted or decoded incorrectly. Input that was previously accepted by mistake now throws a `SyntaxError` (see **Fixed** below).
+
 ### Changed
- - Raised PHPStan from level 5 to max
+ - Raised PHPStan from level 5 to max (#43)
 
 ### Fixed
- - Fixed unescaped carriage returns being accepted inside strings; they now throw a `SyntaxError`, since JSON5 only allows unescaped U+2028 and U+2029 line terminators
- - Fixed unpaired surrogate escapes in unquoted keys (e.g. `{a\uD800: 1}`) being silently dropped from the key instead of throwing a `SyntaxError`
- - Fixed `\uXXXX` escapes in unquoted keys accepting characters that are not valid in identifiers (e.g. `{a b: 1}` or an escaped emoji); these now throw a `SyntaxError`, as JSON5 requires
- - Fixed a trailing `0` after a complete value (e.g. `[1] 0`) being silently ignored instead of throwing a `SyntaxError`
- - Fixed keys starting with a NUL character throwing an `Error` instead of a `SyntaxError` when decoding to objects
- - Fixed precision loss when decoding large negative hexadecimal numbers
+ - Fixed unescaped carriage returns being accepted inside strings; they now throw a `SyntaxError`, since JSON5 only allows unescaped U+2028 and U+2029 line terminators (#43)
+ - Fixed unpaired surrogate escapes in unquoted keys (e.g. `{a\uD800: 1}`) being silently dropped from the key instead of throwing a `SyntaxError` (#43)
+ - Fixed `\uXXXX` escapes in unquoted keys accepting characters that are not valid in identifiers (e.g. `{a\u0020b: 1}` or an escaped emoji); these now throw a `SyntaxError`, as JSON5 requires (#43)
+ - Fixed a trailing `0` after a complete value (e.g. `[1] 0`) being silently ignored instead of throwing a `SyntaxError` (#43)
+ - Fixed keys starting with a NUL character throwing an `Error` instead of a `SyntaxError` when decoding to objects (#43)
+ - Fixed precision loss when decoding large negative hexadecimal numbers; the negative hex form of `PHP_INT_MIN` now decodes to an int, like its decimal form (#43)
 
 ## [3.1.0] - 2026-12-12
 
@@ -124,7 +128,8 @@ This release contains massive performance improvements of 98% or more, especiall
 ### Added
  - Initial commit
 
-[unreleased]: https://github.com/colinodell/json5/compare/v3.1.0...HEAD
+[unreleased]: https://github.com/colinodell/json5/compare/v3.1.1...HEAD
+[3.1.1]: https://github.com/colinodell/json5/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/colinodell/json5/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/colinodell/json5/compare/v2.3.0...v3.0.0
 [2.3.0]: https://github.com/colinodell/json5/compare/v2.2.2...v2.3.0

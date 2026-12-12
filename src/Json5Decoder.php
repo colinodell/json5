@@ -617,11 +617,12 @@ final class Json5Decoder
                 $key = $this->identifier();
             }
 
-            $this->white();
-            $this->nextOrFail(':');
             if (!$this->associative && \str_starts_with($key, "\0")) {
                 $this->throwSyntaxError('The decoded property name is invalid');
             }
+
+            $this->white();
+            $this->nextOrFail(':');
 
             if ($this->associative) {
                 $object[$key] = $this->value();
