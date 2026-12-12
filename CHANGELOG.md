@@ -7,11 +7,13 @@ Updates should follow the [Keep a CHANGELOG](http://keepachangelog.com/) princip
 ## [Unreleased][unreleased]
 
 ### Changed
- - Raised PHPStan from level 5 to max, and documented `$depth` as `int<1, max>` to match `json_decode()`
+ - Raised PHPStan from level 5 to max
 
 ### Fixed
- - Fixed unescaped carriage returns being accepted inside strings; JSON5 only allows unescaped U+2028 and U+2029 line terminators
- - Fixed an unpaired surrogate escape in an unquoted key (e.g. `{a\uD800: 1}`) silently producing an empty key instead of throwing a `SyntaxError`
+ - Fixed unescaped carriage returns being accepted inside strings; they now throw a `SyntaxError`, since JSON5 only allows unescaped U+2028 and U+2029 line terminators
+ - Fixed unpaired surrogate escapes in unquoted keys (e.g. `{a\uD800: 1}`) being silently dropped from the key instead of throwing a `SyntaxError`
+ - Fixed a trailing `0` after a complete value (e.g. `[1] 0`) being silently ignored instead of throwing a `SyntaxError`
+ - Fixed keys starting with a NUL character throwing an `Error` instead of a `SyntaxError` when decoding to objects
  - Fixed precision loss when decoding large negative hexadecimal numbers
 
 ## [3.1.0] - 2026-12-12

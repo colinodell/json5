@@ -67,23 +67,25 @@ final class Json5Decoder
      * The parameters exactly match PHP's json_decode() function - see
      * http://php.net/manual/en/function.json-decode.php for more information.
      *
-     * @param string      $json        The JSON string being decoded.
-     * @param bool        $associative When TRUE, returned objects will be converted into associative arrays.
-     * @param int<1, max> $depth       User specified recursion depth.
-     * @param int         $flags       Bitmask of JSON decode options.
+     * @param string    $json        The JSON string being decoded.
+     * @param bool|null $associative When TRUE, returned objects will be converted into associative arrays.
+     * @param int       $depth       User specified recursion depth.
+     * @param int       $flags       Bitmask of JSON decode options.
      *
      * @throws SyntaxError if the JSON encoded string could not be parsed.
      */
     public static function decode(string $json, ?bool $associative = false, int $depth = 512, int $flags = 0): mixed
     {
-        // Try parsing with json_decode first, since that's much faster
-        try {
-            $result = \json_decode($json, $associative, $depth, $flags);
-            if (\json_last_error() === \JSON_ERROR_NONE) {
-                return $result;
+        // Try parsing with json_decode first, since that's much faster (it throws on a depth below 1)
+        if ($depth >= 1) {
+            try {
+                $result = \json_decode($json, $associative, $depth, $flags);
+                if (\json_last_error() === \JSON_ERROR_NONE) {
+                    return $result;
+                }
+            } catch (\Throwable $e) {
+                // ignore exception, continue parsing as JSON5
             }
-        } catch (\Throwable $e) {
-            // ignore exception, continue parsing as JSON5
         }
 
         // Fall back to JSON5 if that fails
@@ -94,7 +96,7 @@ final class Json5Decoder
 
         $result = $decoder->value();
         $decoder->white();
-        if ($decoder->currentByte) {
+        if ($decoder->currentByte !== null) {
             $decoder->throwSyntaxError('Syntax error');
         }
 
@@ -124,8 +126,6 @@ final class Json5Decoder
      */
     private function next(): void
     {
-        // Get the next character. When there are no more characters,
-        // return the empty string.
         if ($this->currentByte === "\n" || ($this->currentByte === "\r" && $this->peek() !== "\n")) {
             $this->lineNumber++;
             $this->currentLineStartsAt = $this->at + 1;
@@ -606,6 +606,10 @@ final class Json5Decoder
 
             $this->white();
             $this->nextOrFail(':');
+            if (!$this->associative && \str_starts_with($key, "\0")) {
+                $this->throwSyntaxError('The decoded property name is invalid');
+            }
+
             if ($this->associative) {
                 $object[$key] = $this->value();
             } else {
