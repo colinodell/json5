@@ -389,8 +389,8 @@ final class Json5Decoder
                 $this->next();
             }
             $unescaped = '';
-        } elseif ($this->currentByte === "\xE2" && $this->peek() === "\x80" && \in_array($this->getByte($this->at + 2), ["\xA8", "\xA9"], true)) {
-            // Line continuation with U+2028 (line separator) or U+2029 (paragraph separator)
+        } elseif ($this->atUnicodeLineTerminator()) {
+            // Line continuation
             $this->next();
             $this->next();
             $this->lineNumber++;
@@ -431,6 +431,9 @@ final class Json5Decoder
                 $this->next();
 
                 return;
+            }
+            if ($this->atUnicodeLineTerminator()) {
+                return; // white() skips the line terminator itself
             }
         } while ($this->currentByte !== null);
     }
@@ -490,14 +493,24 @@ final class Json5Decoder
                 $this->comment();
             } elseif (\preg_match('/^[ \t\r\n\v\f]/', $this->currentByte) === 1) {
                 $this->next();
-            } elseif ($this->currentByte === "\xC2" && $this->peek() === "\xA0") {
-                // Non-breaking space in UTF-8
-                $this->next();
-                $this->next();
-            } else {
+            } elseif ($this->atUnicodeLineTerminator()) {
+                $this->at += 3;
+                $this->currentByte = $this->getByte($this->at);
+                $this->lineNumber++;
+                $this->currentLineStartsAt = $this->at;
+            } elseif ($this->currentByte < "\x80" || $this->match('/\G[\p{Zs}\x{FEFF}]+/u') === null) {
+                // Besides the ASCII ones, JSON5 allows the byte order mark and any Unicode space separator
                 return;
             }
         }
+    }
+
+    /**
+     * Whether the current character is U+2028 (line separator) or U+2029 (paragraph separator).
+     */
+    private function atUnicodeLineTerminator(): bool
+    {
+        return $this->currentByte === "\xE2" && $this->peek() === "\x80" && \in_array($this->getByte($this->at + 2), ["\xA8", "\xA9"], true);
     }
 
     /**

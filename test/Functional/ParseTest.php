@@ -295,6 +295,52 @@ class ParseTest extends TestCase
     }
 
     /**
+     * @dataProvider dataForTestUnicodeWhitespace
+     */
+    public function testUnicodeWhitespace(string $json5)
+    {
+        $this->assertSame(['a' => [1, 2]], Json5Decoder::decode($json5, true));
+    }
+
+    public function dataForTestUnicodeWhitespace(): array
+    {
+        return [
+            'byte order mark before JSON' => ["\u{FEFF}{\"a\": [1, 2]}"],
+            'byte order mark before a comment' => ["\u{FEFF}// comment\n{a: [1, 2]}"],
+            'non-breaking space' => ["{\u{A0}a: [1,\u{A0}2]}"],
+            'space separators' => ["{\u{2003}a\u{3000}: [1,\u{202F}\u{1680}2]}"],
+            'line separator' => ["{a:\u{2028}[1, 2]}\u{2028}"],
+            'paragraph separator' => ["{a:\u{2029}[1, 2]}\u{2029}"],
+            'line separator ending a comment' => ["{a: [1, // one\u{2028}2]}"],
+            'paragraph separator ending a comment' => ["{a: [1, // one\u{2029}2]}"],
+        ];
+    }
+
+    /**
+     * @dataProvider dataForTestErrorPositionAfterUnicodeWhitespace
+     */
+    public function testErrorPositionAfterUnicodeWhitespace(string $json5, int $line, int $column)
+    {
+        try {
+            Json5Decoder::decode($json5);
+            $this->fail('Exception should have been thrown');
+        } catch (SyntaxError $e) {
+            $this->assertSame($line, $e->getLineNumber());
+            $this->assertSame($column, $e->getColumn());
+        }
+    }
+
+    public function dataForTestErrorPositionAfterUnicodeWhitespace(): array
+    {
+        return [
+            'space separator' => ["[1,\u{2003}?]", 1, 5],
+            'line separator' => ["[1,\u{2028} ?]", 2, 2],
+            'line separator ending a comment' => ["[1, // one\u{2028} ?]", 2, 2],
+            'zero-width space is not whitespace' => ["[1,\u{200B}2]", 1, 4],
+        ];
+    }
+
+    /**
      * @dataProvider dataForTestValidEscapesInUnquotedKey
      */
     public function testValidEscapesInUnquotedKey(string $json5, string $expectedKey)

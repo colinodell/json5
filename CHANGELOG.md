@@ -6,6 +6,9 @@ Updates should follow the [Keep a CHANGELOG](http://keepachangelog.com/) princip
 
 ## [Unreleased][unreleased]
 
+### Fixed
+ - Fixed a leading byte order mark, Unicode space separators, U+2028 and U+2029 being rejected as whitespace, and U+2028/U+2029 not ending inline comments
+
 ## [3.1.1] - 2026-12-12
 
 This release fixes several cases where invalid JSON5 was accepted or decoded incorrectly. Input that was previously accepted by mistake now throws a `SyntaxError` (see **Fixed** below).
